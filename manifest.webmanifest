@@ -1,0 +1,16 @@
+{
+  "name": "条件分岐型避難訓練シミュレーター",
+  "short_name": "避難シミュ",
+  "description": "条件がランダム発生する図上訓練（災害系A〜E・校内用）",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f5f0",
+  "theme_color": "#2e6b45",
+  "lang": "ja",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
