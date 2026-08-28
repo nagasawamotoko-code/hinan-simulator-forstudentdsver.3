@@ -77,7 +77,10 @@
 </header>
 
 <div id="start" class="phase">
-  <p style="font-size:15px; margin-bottom:16px;">地震は、いつも同じ顔では来ない。<br>ボタンを押すと、今日の条件が決まる。<br>あなたなら、どう動く？</p>
+  <p style="font-size:15px; margin-bottom:16px;">きょうは避難訓練があります。いつ、どんなふうに行われるかは、まだわかりません。</p>
+  <p style="font-size:15px; font-weight:600; margin-bottom:8px;">もし「第二次の行動」を判断する場面がきたら、あなたは何によって判断しようと思いますか。</p>
+  <div id="predictBox"></div>
+  <p style="font-size:15px; margin:18px 0 16px;">地震は、いつも同じ顔では来ない。<br>ボタンを押すと、今日の条件が決まる。<br>あなたなら、どう動く？</p>
   <button class="go" onclick="startRound()">はじめる</button>
 </div>
 
@@ -94,393 +97,256 @@ function reduceMotion(){ return !!(window.matchMedia && window.matchMedia('(pref
 
 let playCount = 0;
 let S = {};
+let prediction = null;
+let predictionIndex = null;
 const game = document.getElementById('game');
 const countBadge = document.getElementById('countBadge');
 
+// 問8（実地訓練後アンケート）の6択と1対1対応。予測質問用に未来形へ言い換えている。
+const REFLECT_OPTS = ["放送が最後まで聞こえた","先生から聞いた","同じ学年の生徒から聞いた","他の学年の生徒から聞いた","周りが動いたので、ついて行った","自分で推測した"];
+const PREDICT_OPTS = ["放送を最後まで聞く","先生から聞く","同じ学年の生徒から聞く","他の学年の生徒から聞く","周りが動いたら、ついて行く","自分で推測する"];
+
+function renderPredictBox(){
+  const box = document.getElementById('predictBox');
+  PREDICT_OPTS.forEach((label, idx)=>{
+    const b=document.createElement('button'); b.className='opt';
+    b.textContent = label;
+    b.onclick=()=>{
+      box.querySelectorAll('button').forEach(x=>x.disabled=true);
+      b.style.borderColor='var(--ink)';
+      prediction = label;
+      predictionIndex = idx;
+    };
+    box.appendChild(b);
+  });
+}
+renderPredictBox();
+
 function condChips(items){ return '<div class="conds">'+items.map(c=>'<div class="cond">'+c+'</div>').join('')+'</div>'; }
 function fb(box, cls, text){ const d=document.createElement('div'); d.className='fb '+cls; d.innerHTML=text; box.appendChild(d); }
-function placeLabel(){ return S.place==="連絡通路" ? "連絡通路（"+S.placeSide+"）" : S.place; }
-
-// ---- 条件生成 ----
-function tsunamiTableFor(shindo){
-  // 震度5強・4は指示書の例値をそのまま使用。5弱は明示値がないため、両者の中間で独自に補間。
-  if(shindo==="5強") return [["なし",0.25],["注意報",0.25],["警報",0.50]];
-  if(shindo==="4")   return [["なし",0.55],["注意報",0.30],["警報",0.15]];
-  return [["なし",0.40],["注意報",0.30],["警報",0.30]];
-}
 
 function startRound(){
   playCount++;
   countBadge.textContent = playCount+"回目";
   document.getElementById('start').classList.add('hidden');
   game.innerHTML = "";
-
-  const shindo1 = pick(shindoTable);
-  const weather = pick([["晴れ",0.45],["雨",0.30],["雪",0.25]]);
-  const tsunami = pick(tsunamiTableFor(shindo1));
-  const doshaP = weather==="雨" ? 0.6 : (weather==="雪" ? 0.25 : 0.1);
-  const dosha = (Math.random() < doshaP) ? "あり" : "なし";
-  const fire = pick([["なし",0.7],["あり",0.3]]);
-  const fireLoc = fire==="あり" ? pick([["D階段付近",0.5],["調理室",0.5]]) : null;
-
-  let place = pick([
-    ["教室の中",0.40],["体育館の中",0.15],["連絡通路",0.15],
-    ["D階段4階の合流点",0.10],["生徒玄関・風除室",0.10],["校門から坂道",0.10]
-  ]);
-  let placeSide = (place==="連絡通路") ? pick([["教室棟側",0.5],["体育館側",0.5]]) : null;
-
-  // 追加情報（津波・土砂）のうち、確率0.4で1つを判断②のあとに持ち越す（後出し）
-  const infoItems = [];
-  if(tsunami!=="なし") infoItems.push("tsunami");
-  if(dosha==="あり") infoItems.push("dosha");
-  let heldBack = null;
-  if(infoItems.length>0 && Math.random()<0.4){
-    heldBack = infoItems[Math.floor(Math.random()*infoItems.length)];
-  }
-
-  S = { shindo1, weather, tsunami, dosha, fire, fireLoc, place, placeSide, heldBack, reflectAnswer:null };
+  S = {
+    shindo1: pick(shindoTable),
+    reflectAnswer: null
+  };
   screen1();
 }
 
-// ---- 判断①：開始場所×震度3段階 ----
+// ---- 判断①：渡り廊下をどうする（震度3段階ロジック） ----
 function corridorState(shindo){
-  if(shindo==="4") return "渡り廊下は、ふつうに使えそうに見える。";
-  if(shindo==="5弱") return "渡り廊下が大丈夫かどうか、見ただけでは分からない。";
-  return "渡り廊下は、こわれているかもしれない。";
+  if(shindo==="4") return "目の前の渡り廊下、ふつうに使えそう。";
+  if(shindo==="5弱") return "目の前の渡り廊下、大丈夫かどうか、見ただけでは分からない。";
+  return "目の前の渡り廊下、こわれているかもしれない。";
 }
 
-const placeSetup = {
-  "教室の中": {
-    intro: ()=> "あなたは教室にいる。避難するなら、途中で渡り廊下を通るルートが近い。",
-    opts: [["ア","渡り廊下をわたって行く","corridor"],["イ","遠回りの道で行く","avoid"],["ウ","その場で待つ（ようすを見る）","wait"]]
-  },
-  "D階段4階の合流点": {
-    intro: ()=> "あなたはD階段4階の合流点にいる。近くに渡り廊下がある。",
-    opts: [["ア","渡り廊下の方へ進む","corridor"],["イ","教室にもどる","avoid"],["ウ","その場で待つ","wait"]]
-  },
-  "体育館の中": {
-    intro: ()=> "あなたは体育館にいる。教室棟へもどるには、渡り廊下を通る。",
-    opts: [["ア","渡り廊下でもどる","corridor"],["イ","グラウンド側の出口から外に出る","outdoor"],["ウ","体育館にとどまる","wait"]]
-  },
-  "連絡通路": {
-    intro: ()=> "あなたは今、渡り廊下（連絡通路・"+S.placeSide+"）の上にいる。",
-    opts: [["ア","わたりきる","move"],["イ","引き返す","move"],["ウ","その場で低くなって待つ","low"]]
-  },
-  "生徒玄関・風除室": {
-    intro: ()=> "あなたは生徒玄関・風除室にいる。ちょうど校舎に出入りするところだ。",
-    opts: [["ア","そのまま校舎の中へ入る","enter"],["イ","外に出て、グラウンドの方へ行く","outdoor"],["ウ","その場にとどまる","wait"]]
-  },
-  "校門から坂道": {
-    intro: ()=> "あなたは校門から続く坂道にいる。まだ学校の敷地の中には入っていない。",
-    opts: [["ア","坂を上って学校へ向かう","toward"],["イ","その場でようすを見る","wait"],["ウ","来た道を戻る","back"]]
-  }
-};
-
 function screen1(){
-  const setup = placeSetup[S.place];
-  const showCorridorLine = (S.place!=="生徒玄関・風除室" && S.place!=="校門から坂道");
   const p=document.createElement('div'); p.className='phase';
   if(S.shindo1==="5強" && !reduceMotion()) p.classList.add('shake');
   p.innerHTML = `
     <h2>地震が起きた</h2>
     <div class="broadcast"><small>校内放送</small>訓練、訓練。地震です。震度は${S.shindo1}。</div>
-    ${condChips(["震度："+S.shindo1, "天気："+S.weather, "いる場所："+placeLabel()])}
-    <p style="font-size:14.5px; margin-bottom:4px;">${setup.intro()}</p>
-    ${showCorridorLine ? '<p style="font-size:14.5px; margin-bottom:8px;">'+corridorState(S.shindo1)+'</p>' : ''}
+    ${condChips(["震度："+S.shindo1])}
+    <p style="font-size:14.5px; margin-bottom:8px;">${corridorState(S.shindo1)}</p>
     <p style="font-size:15px; font-weight:600; margin-bottom:4px;">さいしょに、どう動く？</p>
     <div id="d1"></div>`;
   game.appendChild(p);
   if(p.scrollIntoView) p.scrollIntoView({behavior:"smooth", block:"start"});
-  const box = p.querySelector('#d1');
-  setup.opts.forEach(([k,label,cls])=>{
-    const b=document.createElement('button'); b.className='opt';
-    b.innerHTML=`<b>${k}</b>${label}`;
-    b.onclick=()=>{ box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d1=cls; S.d1label=label; judge1(box); setTimeout(screen2, 500); };
-    box.appendChild(b);
-  });
-}
-
-function genericJudge(box,t,c){
-  if(c==="corridor"){
-    if(t==="4") fb(box,'ok',"今回は通れた。でも、次も通れるとは限らない。");
-    else if(t==="5弱") fb(box,'info',"急がないなら、べつの道もある。見た目がふつうでも、中がゆるんでいることがある。");
-    else fb(box,'warn',"震度5強のあと、渡り廊下の継ぎ目が壊れたり段差ができたりした学校が実際にある。確認前は使わないのが基本。");
-  } else if(c==="avoid"){
-    if(t==="4") fb(box,'info',"べつの道を選ぶのも、りっぱな判断。今回はわたっても大丈夫だった。");
-    else if(t==="5弱") fb(box,'ok',"その用心は正しい。ただ、いつも遠回りできるとは限らない。");
-    else fb(box,'ok',"その判断、正解に近い。確認が終わるまで、この通路は使わないのが基本。");
-  } else {
-    if(t==="4") fb(box,'info',"ようすを見る、それも選択。今回は動いても大丈夫だった。");
-    else if(t==="5弱") fb(box,'ok',"その用心は正しい。ただ、待っている場所が安全とも限らない。");
-    else fb(box,'info',"動かない判断にも理がある。ただ、次のゆれへの備えはできてる？");
-  }
-}
-function genericOutdoor(box,t){
-  if(t==="5強") fb(box,'ok',"廊下を避けて外へ、理にかなってる。出たあと、どこに集まるかまで考えた？");
-  else fb(box,'info',"渡り廊下を使わずに外へ出る道を知ってる、それは強い。外の天気と集合場所は大丈夫？");
-}
-function corridorSelfJudge(box,t,c){
-  if(c==="move"){
-    if(t==="4") fb(box,'ok',"今回は動けた。上でゆれたときは、近いほうへ、が目安。");
-    else if(t==="5弱") fb(box,'info',"動けたけれど、次のゆれが来たら？ 上にいる時間は、短いほどいい。");
-    else fb(box,'warn',"強いゆれの直後は、まず低く。おさまってから、近いほうへ動くのが基本。");
-  } else {
-    if(t==="5強") fb(box,'ok',"まず低く、は正しい。おさまったら、近いほうの出口へ。");
-    else fb(box,'ok',"まず低く、は正しい。ただ、渡り廊下の上は長くいる場所ではない。");
-  }
-}
-function genkanJudge(box,t,c){
-  if(c==="enter"){
-    if(t==="5強") fb(box,'warn',"強いゆれのあとは、天井まわりや上から落ちてくるものに注意。頭を守って中へ。");
-    else if(t==="5弱") fb(box,'info',"中に入るのも一つ。ただ、天井まわりは見ただけでは分からないこともある。");
-    else fb(box,'ok',"とくに問題はなさそうな揺れ方。落ち着いて中に入って。");
-  } else if(c==="outdoor"){
-    if(t==="5強") fb(box,'info',"外に出るのも一つの判断。強いゆれのあとは、外壁や物の落下にも気をつけて。");
-    else fb(box,'info',"外に出るのも一つの判断。ただ、外に出たあと、どこにいるかは、まだ決まっていない。");
-  } else {
-    if(t==="5強") fb(box,'info',"その場にとどまる判断。ただ、出入り口の近くは、余震で物が落ちてくるかもしれない。");
-    else fb(box,'info',"その場にとどまる判断。ただ、出入り口の近くは、長くいる場所ではないかもしれない。");
-  }
-}
-function gateJudge(box,t,c){
-  if(c==="toward"){
-    if(t==="5強") fb(box,'ok',"学校へ向かう判断。強いゆれのあとだからこそ、指定緊急避難場所まで上がる意味がある。");
-    else fb(box,'ok',"学校へ向かう判断。坂を上りきれば、そこは地震でも津波でも土砂でも使える指定緊急避難場所。");
-  } else if(c==="wait"){
-    fb(box,'info',"ようすを見るのも一つ。ただ、坂の途中は、長くとどまってよい場所とは言えない。");
-  } else {
-    fb(box,'warn',"来た道を戻る判断。ただ、戻った先より、坂の上の学校の方が、避難場所として安全なのは変わらない。");
-  }
-  fb(box,'info',"（結局、坂を上りきって、学校の敷地に入った。）");
-}
-
-function judge1(box){
-  const t=S.shindo1, c=S.d1, place=S.place;
-  if(place==="連絡通路"){ corridorSelfJudge(box,t,c); return; }
-  if(place==="生徒玄関・風除室"){ genkanJudge(box,t,c); return; }
-  if(place==="校門から坂道"){ gateJudge(box,t,c); return; }
-  if(c==="outdoor"){ genericOutdoor(box,t); return; }
-  genericJudge(box,t,c);
-}
-
-// ---- 判断②：まだ学校に着いていない人を、どうする ----
-function d2Category(){
-  const hasTsunami = S.heldBack!=="tsunami" && S.tsunami!=="なし";
-  const hasDosha = S.heldBack!=="dosha" && S.dosha==="あり";
-  if(hasTsunami && hasDosha) return "both";
-  if(hasTsunami) return "tsunamiOnly";
-  if(hasDosha) return "doshaOnly";
-  return "neither";
-}
-
-function screen2(){
-  const cat = d2Category();
-  const chips = ["天気："+S.weather];
-  if(S.heldBack!=="tsunami" && S.tsunami!=="なし") chips.push("津波："+S.tsunami);
-  if(S.heldBack!=="dosha" && S.dosha==="あり") chips.push("土砂災害警戒情報：あり");
-  if(S.fire==="あり") chips.push("火災："+S.fireLoc);
-
-  let lead;
-  if(cat==="both") lead = "低地からは津波、南西側からは土砂——両方の理由で、まだ学校に着いていない人がいるかもしれない。";
-  else if(cat==="tsunamiOnly") lead = "津波警報が出ている。低地の方から、学校へ登ってくる人がいるかもしれない。";
-  else if(cat==="doshaOnly") lead = "土砂災害警戒情報が出ている。南西側の通学路を使う人が、まだ着いていないかもしれない。";
-  else lead = (S.fire==="あり") ? "校内では火災の知らせも入っている。" : "今のところ、津波や土砂についての新しい情報はない。";
-
-  const p=document.createElement('div'); p.className='phase';
-  p.innerHTML = `
-    <h2>まだ来ていない人</h2>
-    ${condChips(chips)}
-    <p style="font-size:14.5px; margin-bottom:4px;">あなたは今、学校の敷地の中にいる——地震でも津波でも土砂でも使える避難場所だ。</p>
-    <p style="font-size:14.5px; margin-bottom:8px;">${lead}</p>
-    <p style="font-size:15px; font-weight:600; margin-bottom:4px;">まだ来ていない人に、どうする？</p>
-    <div id="d2"></div>`;
-  game.appendChild(p);
-  if(p.scrollIntoView) p.scrollIntoView({behavior:"smooth", block:"start"});
   const opts = [
-    ["ア","体育館の受け入れ準備をする（津波避難者向け）","gym"],
-    ["イ","南西側の通学路にいる人へ、迂回を伝えに行く","goTell"],
-    ["ウ","今は動かず、状況が分かるまで校内で待つ","waitHere"],
-    ["エ","先生に報告し、判断をゆだねる","report"],
+    ["ア","わたる","わたる"],
+    ["イ","べつの道をさがす","べつの道"],
+    ["ウ","その場で待つ（ようすを見る）","待つ"],
   ];
-  const box = p.querySelector('#d2');
+  const box = p.querySelector('#d1');
   opts.forEach(([k,label,val])=>{
     const b=document.createElement('button'); b.className='opt';
     b.innerHTML=`<b>${k}</b>${label}`;
-    b.onclick=()=>{ box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d2=val; S.d2label=label; judge2(box,cat); setTimeout(screen3, 500); };
+    b.onclick=()=>{ box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d1=val; judge1(box); setTimeout(screen2, 500); };
     box.appendChild(b);
   });
 }
-
-const D2_TEXT = {
-  tsunamiOnly: {
-    gym:      ["ok",   "低地から人が登ってくるかもしれない。自分も動いてよい状況か、頭の片すみに置いておいて。"],
-    goTell:   ["info", "今のところ、南西側の道に土砂の心配はない。伝えに行くというより、様子を見に行く形に近い。"],
-    waitHere: ["ok",   "様子を見るのも一つの判断。低地から人が来ることへの備えは、今から考えられる。"],
-    report:   ["info", "その判断にも理はある。自分の見た状況を、どれだけ具体的に伝えられるかが問われる。"]
-  },
-  doshaOnly: {
-    gym:      ["info", "低地からの危険は、今のところない。それより、南西側から来られない人がいないか気にかけて。"],
-    goTell:   ["warn", "伝えに自分が現地へ向かうのは、安全な学校を出る判断でもある。伝える方法は、それだけじゃないはず。"],
-    waitHere: ["ok",   "今は動かないという判断、悪くない。ただ、南西側の人へどう伝えるかは、考え続けて。"],
-    report:   ["info", "その判断にも理はある。自分の見た状況を、どれだけ具体的に伝えられるかが問われる。"]
-  },
-  both: {
-    gym:      ["warn", "受け入れの準備をすることも、安全な場所を出て危険な方へ向かう矛盾になりうる。校内から動かずにできることを考えて。"],
-    goTell:   ["warn", "迎えに行くこと自体が、安全な学校を出て、土砂の危ない方へ向かう判断になる。伝える方法は現地へ行くことだけではないはず。"],
-    waitHere: ["ok",   "動かずにできることを探すのは、この状況では理にかなっている。校内から何ができるか、考えてみて。"],
-    report:   ["info", "その判断にも理はある。自分の見た状況を、どれだけ具体的に伝えられるかが問われる。"]
+function judge1(box){
+  const shindo = S.shindo1, cross = S.d1==="わたる";
+  if(shindo==="4"){
+    if(cross) fb(box,'ok',"今回は通れた。でも、次も通れるとは限らない。");
+    else fb(box,'info',"べつの道を選ぶのも、りっぱな判断。今回はわたっても大丈夫だった。");
+  } else if(shindo==="5弱"){
+    if(cross) fb(box,'info',"急がないなら、べつの道もある。見た目がふつうでも、中がゆるんでいることがある。");
+    else fb(box,'ok',"その用心は正しい。ただ、いつも遠回りできるとは限らない。");
+  } else {
+    if(cross) fb(box,'warn',"震度5強のあと、渡り廊下の継ぎ目が壊れたり段差ができたりした学校が実際にある。確認前は使わないのが基本。");
+    else fb(box,'ok',"その判断、正解に近い。確認が終わるまで、この通路は使わないのが基本。");
   }
-};
-function neitherText(){
-  const fire = S.fire==="あり";
-  return {
-    gym:      [fire?"warn":"info", fire ? "受け入れどころではない。まず校内の安全を確かめることが先。" : "今のところ、大きな追加の心配はない。周りに困っている人がいないか、目を配ってみて。"],
-    goTell:   [fire?"warn":"info", fire ? "火災が起きている今、学校を出て通学路へ向かうのは危ない。まず校内の安全を確かめて。" : "特に警戒情報は出ていない。様子を見に行くなら、一人で抱えこまずに周りにも伝えて。"],
-    waitHere: [fire?"info":"ok",   fire ? "この状況では、動かず様子を見る判断が理にかなっている。まず校内の安全を確かめて。" : "待つという判断も、状況が落ち着いているなら十分にあり。油断せず様子は見ておいて。"],
-    report:   ["info", "その判断にも理はある。自分の見た状況を、どれだけ具体的に伝えられるかが問われる。"]
-  };
-}
-function judge2(box,cat){
-  const table = (cat==="neither") ? neitherText() : D2_TEXT[cat];
-  const [cls,text] = table[S.d2];
-  fb(box, cls, text);
 }
 
-// ---- 判断③：状況の変化＋知らせ（放送とぎれ＋知らせへの対応を1つに統合） ----
-function buildBroadcast3(){
-  if(S.heldBack==="tsunami") return `訓練、訓練。ただいま、津波警報が新たに発表されました。海に近いところにいるひとは、高い場所へ`;
-  if(S.heldBack==="dosha")   return `訓練、訓練。ただいま、土砂災害警戒情報が新たに発表されました。南西側の通学路を使うひとは、注意して`;
-  return `訓練、訓練。状況を確認しています。周りに困っているひとがいないか、気にかけて`;
+// ---- 判断②：移動中、放送が途中で切れる（同じ3段階ロジックを第二の揺れにも適用） ----
+function buildBroadcast2(){
+  if(S.secondQuake){
+    return `訓練、訓練。また、ゆれを感知しました。震度は${S.shindo2}です。うごいているひとは、安全な場所で`;
+  }
+  return `訓練、訓練。状況を確認しています。うごいているひとは、その場所の近くで`;
 }
 
-function screen3(){
-  const full = buildBroadcast3();
+function screen2(){
+  S.secondQuake = Math.random() < 0.6;
+  if(S.secondQuake) S.shindo2 = pick(shindoTable);
+
+  const full = buildBroadcast2();
   const minCut = Math.floor(full.length*0.45);
   const maxCut = Math.max(minCut+3, full.length-2);
   const cutIndex = minCut + Math.floor(Math.random()*(maxCut-minCut));
   S.broadcastShown = full.slice(0, cutIndex);
 
   const p=document.createElement('div'); p.className='phase';
+  if(S.secondQuake && S.shindo2==="5強" && !reduceMotion()) p.classList.add('shake');
   p.innerHTML = `
-    <h2>状況の変化と知らせ</h2>
+    <h2>うごいているとちゅうで</h2>
     <div class="broadcast"><small>校内放送</small><span class="bcText"></span><span class="cutmark hidden">――（放送、とぎれた）</span></div>
-    <div class="noticeArea hidden"></div>`;
+    <p style="font-size:15px; font-weight:600; margin:10px 0 4px;" class="d2q hidden">放送が切れた。どうする？</p>
+    <div class="d2 hidden"></div>`;
   game.appendChild(p);
   if(p.scrollIntoView) p.scrollIntoView({behavior:"smooth", block:"start"});
 
   const target = p.querySelector('.bcText');
   const cutmark = p.querySelector('.cutmark');
-  const noticeArea = p.querySelector('.noticeArea');
+  const qline = p.querySelector('.d2q');
+  const box = p.querySelector('.d2');
 
-  const showNotice = ()=>{
+  const showChoices = ()=>{
     cutmark.classList.remove('hidden');
-    noticeArea.classList.remove('hidden');
-    renderNotice(noticeArea);
+    qline.classList.remove('hidden');
+    box.classList.remove('hidden');
+    const opts = [
+      ["ア","そのまま進む","進む"],
+      ["イ","もどる","もどる"],
+      ["ウ","その場で待つ","待つ"],
+    ];
+    opts.forEach(([k,label,val])=>{
+      const b=document.createElement('button'); b.className='opt';
+      b.innerHTML=`<b>${k}</b>${label}`;
+      b.onclick=()=>{ box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d2=val; judge2(box); setTimeout(screen3, 500); };
+      box.appendChild(b);
+    });
   };
 
   if(reduceMotion()){
     target.textContent = S.broadcastShown;
-    showNotice();
+    showChoices();
   } else {
     let i=0;
     const timer = setInterval(()=>{
       target.textContent = S.broadcastShown.slice(0, i+1);
       i++;
-      if(i >= S.broadcastShown.length){ clearInterval(timer); showNotice(); }
+      if(i >= S.broadcastShown.length){ clearInterval(timer); showChoices(); }
     }, 40);
   }
 }
+function judge2(box){
+  const proceed = S.d2==="進む";
+  if(!S.secondQuake){
+    if(proceed) fb(box,'info',"続きが分からないとき、決めつけて進むのは危ない。");
+    else fb(box,'ok',"確かめてから動く、それも立派な判断。");
+    return;
+  }
+  const shindo = S.shindo2;
+  if(shindo==="4"){
+    if(proceed) fb(box,'ok',"さっきの道、今回はまだ通れそう。でも、次はわからない。");
+    else fb(box,'info',"念のため確かめるのも、悪くない選択。");
+  } else if(shindo==="5弱"){
+    if(proceed) fb(box,'info',"行けそうに見えても、確かめてからのほうが安心なこともある。");
+    else fb(box,'ok',"その用心は正しい。ただ、いつも止まっていられるとは限らない。");
+  } else {
+    if(proceed) fb(box,'warn',"さっきまで通れた道が、いまは通れないかもしれない。無理に進むのは危ない。");
+    else fb(box,'ok',"その判断、いい勘だった。道の状態は、揺れのたびに変わる。");
+  }
+}
 
-const NOTICE_TEXT = {
-  gym:      { support:"しばらくすると、低地から数人、実際に登ってきた。準備しておいてよかった。", challenge:"しばらく誰も来られない。通学路が塞がっているらしい。" },
-  goTell:   { support:"その道はもう本人たちも気づいて引き返している。心配ない。", challenge:"まだ何人か、その道に向かっているらしい。急いで伝えないと。" },
-  waitHere: { support:"今のところ、大きな動きはない。このまま様子を見ていて大丈夫そう。", challenge:"そろそろ、だれかが様子を見に行った方がよさそうだ。" },
-  report:   { support:"先生が状況を把握し、必要な人に指示を出しているところだ。", challenge:"先生も、まだ全体の状況をつかみきれていないようだ。" }
-};
+// ---- 判断③：拡声器がフロアごとに回ってくる（直接／人づて／来ない の3分岐） ----
+function screen3(){
+  const r = Math.random();
+  S.msgType = r < 0.45 ? "direct" : (r < 0.80 ? "hearsay" : "none");
 
-function renderNotice(box){
-  S.signed = Math.random() < 0.7;
-  if(S.signed) S.signer = pick([["校長",0.5],["教頭",0.5]]);
-  S.supports = Math.random() < 0.5;
-  const rawText = NOTICE_TEXT[S.d2][S.supports ? "support" : "challenge"];
-  const cardText = S.signed ? `【れんらく】${rawText}（${S.signer}より）` : `（口で）「${rawText}」`;
-  const label = S.signed ? S.signer+"のサインあり" : "サインなし（口づたえ）";
+  const label = {direct:"拡声器で直接聞けた", hearsay:"人づてに聞いた", none:"まだ聞こえてこない"}[S.msgType];
 
-  const wrap = document.createElement('div');
-  wrap.innerHTML = `
+  const p=document.createElement('div'); p.className='phase';
+  let bodyHtml;
+  if(S.msgType==="direct"){
+    bodyHtml = `
+      <div class="broadcast"><small>拡声器（近くまで来た）</small>「もう動いてよい。落ち着いて次の場所へ。」</div>
+      <p style="font-size:15px; font-weight:600; margin:10px 0 4px;">この知らせ、どうする？</p>
+      <div id="d3"></div>`;
+  } else if(S.msgType==="hearsay"){
+    bodyHtml = `
+      <div class="broadcast"><small>人づて（まだ拡声器係は来ていない）</small>「上のほうから、もう動いていいって聞きました。急いで。」</div>
+      <p style="font-size:15px; font-weight:600; margin:10px 0 4px;">この知らせ、どうする？</p>
+      <div id="d3"></div>`;
+  } else {
+    bodyHtml = `
+      <p style="font-size:14.5px; margin-bottom:8px;">拡声器の声は、まだこの階まで聞こえてこない。いつ来るかも分からない。</p>
+      <p style="font-size:15px; font-weight:600; margin:10px 0 4px;">知らせがないまま、どうする？</p>
+      <div id="d3"></div>`;
+  }
+  p.innerHTML = `
+    <h2>知らせを待つ時間</h2>
     ${condChips([label])}
-    <div class="broadcast"><small>知らせの内容</small>${cardText}</div>
-    <p style="font-size:15px; font-weight:600; margin:10px 0 4px;">この知らせ、どうする？</p>
-    <div id="d3"></div>`;
-  box.appendChild(wrap);
-  const opts = [["ア","したがう","したがう"],["イ","たしかめる","たしかめる"],["ウ","したがわない","したがわない"]];
-  const d3box = wrap.querySelector('#d3');
+    ${bodyHtml}`;
+  game.appendChild(p);
+  if(p.scrollIntoView) p.scrollIntoView({behavior:"smooth", block:"start"});
+
+  const opts = S.msgType==="none"
+    ? [
+        ["ア","さっきの動きのまま進む","進む"],
+        ["イ","その場で待つ","待つ"],
+        ["ウ","周りの動きに合わせる","合わせる"],
+      ]
+    : [
+        ["ア","したがう","したがう"],
+        ["イ","たしかめる","たしかめる"],
+        ["ウ","したがわない","したがわない"],
+      ];
+  const box = p.querySelector('#d3');
   opts.forEach(([k,label2,val])=>{
     const b=document.createElement('button'); b.className='opt';
     b.innerHTML=`<b>${k}</b>${label2}`;
-    b.onclick=()=>{ d3box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d3=val; judge3(d3box); setTimeout(resultScreen, 500); };
-    d3box.appendChild(b);
+    b.onclick=()=>{ box.querySelectorAll('button').forEach(x=>x.disabled=true); S.d3=val; judge3(box); setTimeout(resultScreen, 500); };
+    box.appendChild(b);
   });
 }
 function judge3(box){
-  const signed = S.signed, choice = S.d3;
-  if(choice==="したがう"){
-    if(signed) fb(box,'ok',"その知らせ、だれが出したか見た？ 署名があれば、いちおう信じてよさそう。");
-    else fb(box,'warn',"その知らせ、だれが出したか確かめた？ まちがった話がひとつ流れるだけで、行動が変わることもある。");
-  } else if(choice==="たしかめる"){
-    if(signed) fb(box,'info',"確かめるのはえらい。でも、確かめすぎて動けなくなることもある。");
-    else fb(box,'ok',"出どころのない話をすぐ信じない、それは正しい。ただ、確かめる相手が近くにいるとは限らない。");
+  const type = S.msgType, choice = S.d3;
+  if(type==="direct"){
+    if(choice==="したがう") fb(box,'ok',"直接聞けたなら、その内容にしたがうのは自然な判断。");
+    else if(choice==="たしかめる") fb(box,'info',"直接聞けているのに、さらに確かめようとすると、動くべきときに足止めになることもある。");
+    else fb(box,'warn',"直接聞いた内容にしたがわないなら、あとでその理由を説明できることが大事。");
+  } else if(type==="hearsay"){
+    if(choice==="したがう") fb(box,'warn',"人づての話だけで動くのは、伝言ゲームのように内容が変わっていることもある。");
+    else if(choice==="たしかめる") fb(box,'ok',"出どころのはっきりしない話をすぐに信じない、それは正しい。ただ、確かめる相手が近くにいるとは限らない。");
+    else fb(box,'info',"出どころ不明な話にしたがわないのも、ひとつの安全策。もしそれが正しい情報だったら、動くのが遅れる。");
   } else {
-    if(signed) fb(box,'warn',"署名があるのに従わない。あとで、その理由を説明できる？");
-    else fb(box,'info',"出どころ不明な話には従わない、ひとつの安全策。もしそれが正しい情報だったら、対応が遅れる。");
-  }
-  if(!S.supports){
-    fb(box,'info',"さっきの判断が、この知らせで変わるとしたら、それをどう受け止める？ 判断は、一度で終わりじゃない。");
+    if(choice==="進む") fb(box,'info',"知らせが来ないまま、自分の判断で進み続けるのもひとつの選び方。あとになって、それが正しかったか分かることもある。");
+    else if(choice==="待つ") fb(box,'ok',"知らせが来るまで待つのは、慎重な判断。ただ、いつまでも待てるとは限らない。");
+    else fb(box,'warn',"周りの動きに合わせるのは自然。でも、周りも同じように知らせを持っていないかもしれない。");
   }
 }
 
-// ---- 考える1問（その回の展開に応じて選ぶ・表示のみ） ----
-function pickThinkQuestion(){
-  const hasT = S.tsunami!=="なし", hasD = S.dosha==="あり";
-  if(hasT && hasD) return "自分は安全な校地にいる。まだ来ていない人のために、動くべき？ 動かないべき？";
-  if(S.heldBack) return "最初の放送のときには、まだ出ていなかった情報。途中で条件が変わったとき、だれがそれに気づける？";
-  if(S.place==="連絡通路") return "渡り廊下の上で強いゆれが来たら、わたりきると引き返す、どちらが近い？ ふだん、自分がどのあたりにいるか意識したことある？";
-  if(!S.supports) return "放送や知らせが、判断②とちがうことを言ったら、どちらを信じる？ あとから来た情報が、いつも正しいとは限らない。";
-  if(S.fire==="あり") return "火災のとき、いちばん注意したいのは煙。この学校で、煙がたまりやすそうな場所はどこだと思う？";
-  return "きょうの組み合わせ、学校の防災計画に書いてあると思う？ 書いてなければ、その場でだれが決める？";
-}
-
-// ---- 結果画面：条件に合う解説カードを1枚だけ選ぶ ----
-function explainCard(){
-  const hasT = S.tsunami!=="なし", hasD = S.dosha==="あり";
-  if(hasT && hasD){
-    return { title:"西部地区から学校へ、逃げ地図を作る理由",
-      body:"西部地区（弥生町・青柳町）から学校へは、夏と冬でルートを変えて考える「逃げ地図」作成の探究活動が校内で行われている。まだ着いていない人がいる、という状況は、この活動と地続きの問い。" };
-  }
-  if(hasT || hasD){
-    return { title:"学校は安全、でも道は別",
-      body:"学校そのものは、地震・津波・土砂、どの災害でも使える指定緊急避難場所。危ないのは学校ではなく、そこへ向かう南西側の道のほう。",
-      cite:"出典：函館市防災ハザードマップWeb版" };
-  }
-  return { title:"震度5弱と5強、なにがちがう？",
-    body:"令和6年能登半島地震では、複数の学校で渡り廊下などの継ぎ目（エキスパンションジョイント）に段差や破損が生じ、使う前に安全確認が必要になった。本震のあとも震度5強以上の余震がくり返し起きた。",
-    cite:"出典：国立教育政策研究所文教施設研究センター「被災地における学校再開に向けた施設面での課題と工夫に関する調査研究」報告書（令和7年3月）" };
-}
-
+// ---- 結果画面 ----
 function resultScreen(){
   const p=document.createElement('div'); p.className='phase';
-  const card = explainCard();
-  const recap = `スタートは${placeLabel()}。震度${S.shindo1}のゆれ、天気は${S.weather}でした。`;
+  const msgTypeLabel = {direct:"拡声器で直接聞けた", hearsay:"人づてに聞いた", none:"知らせが来なかった"}[S.msgType];
+  const recap = `震度${S.shindo1}の渡り廊下、${S.secondQuake ? "震度"+S.shindo2+"の余震ありの" : "とちゅうで切れた"}放送、${msgTypeLabel}回でした。`;
   p.innerHTML = `
     <h2>けっか</h2>
     <p class="recap">${recap}</p>
     <button class="again" onclick="startRound()">もう一回引く</button>
-    <div class="fb info" style="margin-top:4px;"><b>考える1問：</b>${pickThinkQuestion()}</div>
     <details>
-      <summary>${card.title}</summary>
+      <summary>震度5弱と5強、なにがちがう？</summary>
       <div class="card-body">
-        <p>${card.body}</p>
-        ${card.cite ? '<p class="cite">'+card.cite+'</p>' : ''}
+        <p>令和6年能登半島地震では、複数の学校で渡り廊下などの継ぎ目（エキスパンションジョイント）に段差や破損が生じ、使う前に安全確認が必要になった。本震のあとも震度5強以上の余震がくり返し起きた。</p>
+        <p class="cite">出典：国立教育政策研究所文教施設研究センター「被災地における学校再開に向けた施設面での課題と工夫に関する調査研究」報告書（令和7年3月）</p>
       </div>
     </details>
     <div class="srq">
@@ -491,8 +357,7 @@ function resultScreen(){
   if(p.scrollIntoView) p.scrollIntoView({behavior:"smooth", block:"start"});
 
   const box = p.querySelector('#srBox');
-  const opts = ["放送が最後まで聞こえた","先生から聞いた","同じ学年の生徒から聞いた","他の学年の生徒から聞いた","周りが動いたので、ついて行った","自分で推測した"];
-  opts.forEach((label)=>{
+  REFLECT_OPTS.forEach((label, idx)=>{
     const b=document.createElement('button'); b.className='opt';
     b.textContent = label;
     b.onclick=()=>{
@@ -502,6 +367,13 @@ function resultScreen(){
       const note = document.createElement('div'); note.className='thanks';
       note.textContent = "記録しました（この端末の中だけ。どこにも送られません）。";
       box.appendChild(note);
+      if(predictionIndex!==null){
+        const cmp = document.createElement('div'); cmp.className='fb info';
+        cmp.textContent = (predictionIndex===idx)
+          ? `さっき「${prediction}」と答えていましたね。今回はその通りになりました。`
+          : `さっきは「${prediction}」と答えていましたが、今回は違いました。判断のもとは、状況によって変わることがあります。`;
+        box.appendChild(cmp);
+      }
     };
     box.appendChild(b);
   });
@@ -511,6 +383,5 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{}));
 }
 </script>
-
 </body>
 </html>
